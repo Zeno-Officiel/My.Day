@@ -1,0 +1,399 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile record for an authenticated My Day user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "provider": { "type": "string", "enum": ["google.com", "password"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "provider", "createdAt", "updatedAt"]
+    },
+    "Habit": {
+      "title": "Habit",
+      "description": "User-defined daily or custom-schedule habit.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "frequency": { "type": "string", "enum": ["daily", "custom"] },
+        "days_of_week": { "type": "array", "description": "Weekday indexes 0-6 (max 7)." },
+        "reminder_enabled": { "type": "boolean" },
+        "reminder_time": { "type": "string", "maxLength": 8 },
+        "archived": { "type": "boolean" },
+        "action_date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "frequency", "days_of_week", "archived", "action_date", "createdAt", "updatedAt"]
+    },
+    "HabitCompletion": {
+      "title": "HabitCompletion",
+      "description": "Single completion record for one habit on one local date.",
+      "type": "object",
+      "properties": {
+        "habit_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "completed_date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["habit_id", "completed_date", "createdAt"]
+    },
+    "WorkoutRoutine": {
+      "title": "WorkoutRoutine",
+      "description": "User-created workout routine.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "createdAt", "updatedAt"]
+    },
+    "WorkoutExercise": {
+      "title": "WorkoutExercise",
+      "description": "Exercise configuration inside a workout routine.",
+      "type": "object",
+      "properties": {
+        "routine_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "exercise_type": { "type": "string", "enum": ["reps", "timed"] },
+        "sets_count": { "type": "integer" },
+        "target_reps": { "type": "array", "description": "Per-set target reps (max 50)." },
+        "duration_seconds": { "type": "integer" },
+        "rest_between_sets_seconds": { "type": "integer" },
+        "rest_between_exercises_seconds": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "position": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "routine_id", "name", "exercise_type", "sets_count", "target_reps",
+        "rest_between_sets_seconds", "rest_between_exercises_seconds", "position", "createdAt", "updatedAt"
+      ]
+    },
+    "WorkoutSession": {
+      "title": "WorkoutSession",
+      "description": "Active or completed workout session record.",
+      "type": "object",
+      "properties": {
+        "routine_id": { "type": "string", "maxLength": 128 },
+        "routine_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["active", "completed", "abandoned"] },
+        "started_at": { "type": "string", "format": "date-time" },
+        "completed_at": { "type": "string", "format": "date-time" },
+        "current_exercise_index": { "type": "integer" },
+        "current_set_index": { "type": "integer" },
+        "elapsed_seconds": { "type": "integer" },
+        "total_sets_completed": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "routine_name", "status", "started_at", "current_exercise_index",
+        "current_set_index", "elapsed_seconds", "total_sets_completed", "createdAt", "updatedAt"
+      ]
+    },
+    "WorkoutSetLog": {
+      "title": "WorkoutSetLog",
+      "description": "Individual confirmed completed set belonging to a workout session.",
+      "type": "object",
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "exercise_id": { "type": "string", "maxLength": 128 },
+        "exercise_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "exercise_type": { "type": "string", "enum": ["reps", "timed"] },
+        "set_number": { "type": "integer" },
+        "target_reps": { "type": "integer" },
+        "actual_reps": { "type": "integer" },
+        "duration_seconds": { "type": "integer" },
+        "completed_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["session_id", "exercise_name", "exercise_type", "set_number", "completed_at"]
+    },
+    "ServerClock": {
+      "title": "ServerClock",
+      "description": "Trusted Firestore serverTimestamp sentinel.",
+      "type": "object",
+      "properties": {
+        "now": { "type": "string", "format": "date-time" }
+      },
+      "required": ["now"]
+    },
+    "GamificationProfile": {
+      "title": "GamificationProfile",
+      "description": "Owner gamification state (XP, Coins, equipped cosmetics, boosts, streaks, prefs).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 24 },
+        "normalizedUsername": { "type": "string", "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "xpTotal": { "type": "integer" },
+        "coins": { "type": "integer" },
+        "coinsEarnedTotal": { "type": "integer" },
+        "coinsSpentTotal": { "type": "integer" },
+        "equippedTheme": { "type": "string", "maxLength": 40 },
+        "equippedAccent": { "type": "string", "maxLength": 40 },
+        "equippedSound": { "type": "string", "maxLength": 40 },
+        "equippedFrame": { "type": "string", "maxLength": 40 },
+        "equippedAvatar": { "type": "string", "maxLength": 40 },
+        "profileBackgroundId": { "type": "string", "maxLength": 40 },
+        "profileVisibility": { "type": "string", "enum": ["public", "private"] },
+        "showcasedAchievements": { "type": "array" },
+        "earnedBadges": { "type": "array" },
+        "activeXpBoostEndsAt": { "type": "integer" },
+        "activeCoinsBoostEndsAt": { "type": "integer" },
+        "longestHabitStreak": { "type": "integer" },
+        "longestStudyStreak": { "type": "integer" },
+        "longestWorkoutStreak": { "type": "integer" },
+        "longestOverallStreak": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "xpTotal", "coins", "coinsEarnedTotal", "coinsSpentTotal", "equippedTheme", "equippedAccent", "equippedSound", "equippedFrame", "equippedAvatar", "profileVisibility", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Unique case-insensitive username reservation keyed by lowercase normalizedUsername (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_]+$" },
+        "normalizedUsername": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "normalizedUsername", "displayName", "createdAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII public profile projection for friend discovery, public profile viewing, challenges, and study rooms.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "normalizedUsername": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "avatarId": { "type": "string", "maxLength": 40 },
+        "frameId": { "type": "string", "maxLength": 40 },
+        "profileBackgroundId": { "type": "string", "maxLength": 40 },
+        "level": { "type": "integer" },
+        "xpTotal": { "type": "integer" },
+        "rank": { "type": "string", "maxLength": 30 },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "showcasedAchievements": { "type": "array" },
+        "earnedBadges": { "type": "array" },
+        "longestOverallStreak": { "type": "integer" },
+        "completedChallengesCount": { "type": "integer" },
+        "lastSeenAt": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "avatarId", "frameId", "level", "rank", "visibility", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Pending or resolved friend request between two My Day users.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "maxLength": 128 },
+        "fromUsername": { "type": "string", "maxLength": 24 },
+        "fromDisplayName": { "type": "string", "maxLength": 120 },
+        "fromPhotoURL": { "type": "string", "maxLength": 1000 },
+        "fromAvatarId": { "type": "string", "maxLength": 40 },
+        "fromFrameId": { "type": "string", "maxLength": 40 },
+        "fromLevel": { "type": "integer" },
+        "fromRank": { "type": "string", "maxLength": 30 },
+        "toUid": { "type": "string", "maxLength": 128 },
+        "toUsername": { "type": "string", "maxLength": 24 },
+        "toDisplayName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "fromUsername", "toUid", "toUsername", "status", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Symmetric accepted friendship record containing both member UIDs.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "createdAt"]
+    },
+    "XpTransaction": {
+      "title": "XpTransaction",
+      "description": "Immutable XP ledger entry.",
+      "type": "object",
+      "properties": {
+        "amount": { "type": "integer" },
+        "baseAmount": { "type": "integer" },
+        "multiplier": { "type": "integer" },
+        "sourceType": { "type": "string", "maxLength": 40 },
+        "sourceId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["amount", "baseAmount", "multiplier", "sourceType", "sourceId", "description", "createdAt"]
+    },
+    "CoinTransaction": {
+      "title": "CoinTransaction",
+      "description": "Immutable Coins ledger entry.",
+      "type": "object",
+      "properties": {
+        "amount": { "type": "integer" },
+        "baseAmount": { "type": "integer" },
+        "multiplier": { "type": "integer" },
+        "sourceType": { "type": "string", "maxLength": 40 },
+        "sourceId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["amount", "baseAmount", "multiplier", "sourceType", "sourceId", "description", "createdAt"]
+    },
+    "AchievementClaim": {
+      "title": "AchievementClaim",
+      "description": "Idempotent claim record for an achievement in a given period.",
+      "type": "object",
+      "properties": {
+        "achievementId": { "type": "string", "maxLength": 80 },
+        "periodKey": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "enum": ["daily", "weekly", "monthly", "permanent"] },
+        "xpAwarded": { "type": "integer" },
+        "coinsAwarded": { "type": "integer" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["achievementId", "periodKey", "category", "xpAwarded", "coinsAwarded", "claimedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Owned cosmetic or consumable boost item.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 40 },
+        "consumable": { "type": "boolean" },
+        "quantity": { "type": "integer" },
+        "acquiredAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "category", "consumable", "quantity", "acquiredAt"]
+    },
+    "PurchaseRecord": {
+      "title": "PurchaseRecord",
+      "description": "Immutable store purchase receipt.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 40 },
+        "pricePaid": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "category", "pricePaid", "createdAt"]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Completed personal or room study/pomodoro session.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "mode": { "type": "string", "enum": ["stopwatch", "pomodoro"] },
+        "subject": { "type": "string", "maxLength": 120 },
+        "sessionName": { "type": "string", "maxLength": 160 },
+        "durationSeconds": { "type": "integer" },
+        "pomodorosCompleted": { "type": "integer" },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "startedAt": { "type": "string", "maxLength": 40 },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "dateStr": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "xpAwarded": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "mode", "subject", "sessionName", "durationSeconds", "pomodorosCompleted", "startedAt", "completedAt", "dateStr", "xpAwarded", "createdAt"]
+    },
+    "StudyRoom": {
+      "title": "StudyRoom",
+      "description": "Private study room accessible only to host and invited friends.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "hostUid": { "type": "string", "maxLength": 128 },
+        "hostUsername": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["active", "ended"] },
+        "timerMode": { "type": "string", "enum": ["stopwatch", "pomodoro"] },
+        "timerRunning": { "type": "boolean" },
+        "timerStartedAtMs": { "type": "integer" },
+        "timerAccumulatedSeconds": { "type": "integer" },
+        "targetMinutes": { "type": "integer" },
+        "participantUids": { "type": "array" },
+        "invitedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "subject", "hostUid", "hostUsername", "status", "timerMode", "timerRunning", "timerAccumulatedSeconds", "targetMinutes", "participantUids", "invitedUids", "createdAt", "updatedAt"]
+    },
+    "Challenge": {
+      "title": "Challenge",
+      "description": "Friends habit challenge with fair normalized percentage scoring.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "creatorUid": { "type": "string", "maxLength": 128 },
+        "creatorUsername": { "type": "string", "maxLength": 24 },
+        "durationDays": { "type": "integer" },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "endDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "habits": { "type": "array" },
+        "habitsLocked": { "type": "boolean" },
+        "round": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "active", "completed"] },
+        "participantUids": { "type": "array" },
+        "invitedUids": { "type": "array" },
+        "winnerUid": { "type": "string", "maxLength": 128 },
+        "winnerUsername": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "creatorUid", "creatorUsername", "durationDays", "startDate", "endDate", "habits", "status", "participantUids", "invitedUids", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Private user profile." },
+    "/users/{userId}/habits/{habitId}": { "schema": { "$ref": "#/entities/Habit" }, "description": "User habits." },
+    "/users/{userId}/habit_completions/{completionId}": { "schema": { "$ref": "#/entities/HabitCompletion" }, "description": "Habit completions." },
+    "/users/{userId}/workout_routines/{routineId}": { "schema": { "$ref": "#/entities/WorkoutRoutine" }, "description": "Workout routines." },
+    "/users/{userId}/workout_exercises/{exerciseId}": { "schema": { "$ref": "#/entities/WorkoutExercise" }, "description": "Workout exercises." },
+    "/users/{userId}/workout_sessions/{sessionId}": { "schema": { "$ref": "#/entities/WorkoutSession" }, "description": "Workout sessions." },
+    "/users/{userId}/workout_set_logs/{logId}": { "schema": { "$ref": "#/entities/WorkoutSetLog" }, "description": "Workout set logs." },
+    "/users/{userId}/meta/{metaId}": { "schema": { "$ref": "#/entities/ServerClock" }, "description": "Server clock sentinel." },
+    "/users/{userId}/gamification/{docId}": { "schema": { "$ref": "#/entities/GamificationProfile" }, "description": "Gamification profile doc." },
+    "/users/{userId}/xp_transactions/{txId}": { "schema": { "$ref": "#/entities/XpTransaction" }, "description": "Immutable XP ledger." },
+    "/users/{userId}/coin_transactions/{txId}": { "schema": { "$ref": "#/entities/CoinTransaction" }, "description": "Immutable Coin ledger." },
+    "/users/{userId}/achievement_claims/{claimId}": { "schema": { "$ref": "#/entities/AchievementClaim" }, "description": "Achievement claims." },
+    "/users/{userId}/inventory/{itemId}": { "schema": { "$ref": "#/entities/InventoryItem" }, "description": "User inventory." },
+    "/users/{userId}/purchases/{purchaseId}": { "schema": { "$ref": "#/entities/PurchaseRecord" }, "description": "Store purchase history." },
+    "/users/{userId}/study_sessions/{sessionId}": { "schema": { "$ref": "#/entities/StudySession" }, "description": "Personal study sessions." },
+    "/usernames/{username}": { "schema": { "$ref": "#/entities/UsernameReservation" }, "description": "Unique username lookup." },
+    "/public_profiles/{userId}": { "schema": { "$ref": "#/entities/PublicProfile" }, "description": "Public non-PII profile." },
+    "/study_rooms/{roomId}": { "schema": { "$ref": "#/entities/StudyRoom" }, "description": "Private study rooms." },
+    "/study_rooms/{roomId}/participants/{participantUid}": { "schema": { "$ref": "#/entities/PublicProfile" }, "description": "Study room participant states." },
+    "/study_invitations/{invId}": { "schema": { "$ref": "#/entities/StudyRoom" }, "description": "Study room invitations." },
+    "/challenges/{challengeId}": { "schema": { "$ref": "#/entities/Challenge" }, "description": "Friends habit challenges." },
+    "/challenges/{challengeId}/participants/{participantUid}": { "schema": { "$ref": "#/entities/PublicProfile" }, "description": "Challenge participant scores." },
+    "/challenges/{challengeId}/progress/{entryId}": { "schema": { "$ref": "#/entities/HabitCompletion" }, "description": "Challenge habit completions." },
+    "/challenge_invitations/{invId}": { "schema": { "$ref": "#/entities/Challenge" }, "description": "Challenge invitations." },
+    "/friend_requests/{reqId}": { "schema": { "$ref": "#/entities/FriendRequest" }, "description": "Friend requests." },
+    "/friendships/{friendshipId}": { "schema": { "$ref": "#/entities/Friendship" }, "description": "Accepted friendships." }
+  }
+}

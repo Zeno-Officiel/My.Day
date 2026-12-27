@@ -1,0 +1,6 @@
+{
+  "firestore": {
+    "database": "ai-studio-remixmyday-7b5a119f-4310-4166-b52a-4604f1a901bf",
+    "rules": "firestore.rules"
+  }
+}

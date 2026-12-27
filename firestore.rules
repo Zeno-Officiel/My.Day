@@ -1,0 +1,1207 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL HELPERS
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 24 && u.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidDisplayUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 24 && u.matches('^[a-zA-Z0-9_]+$');
+    }
+
+    function isOptHttpsUrl(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen && data[key].matches('^https://.*'));
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function pad2(n) {
+      return n < 10 ? '0' + string(n) : string(n);
+    }
+
+    function serverCasablancaDate(ts) {
+      return string(ts.year()) + '-' + pad2(ts.month()) + '-' + pad2(ts.day());
+    }
+
+    function isTodayInCasablanca(dateStr) {
+      return dateStr is string
+        && dateStr.size() == 10
+        && dateStr == serverCasablancaDate(request.time);
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptInt(data, key, minVal, maxVal) {
+      return !(key in data) || data[key] == null || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isBoundedStringList(data, key, maxSize) {
+      return !(key in data) || (
+        data[key] is list
+        && data[key].size() <= maxSize
+        && (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS — EXISTING
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'provider', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'provider', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 120
+        && isOptString(data, 'photoURL', 1000)
+        && data.provider is string && data.provider in ['google.com', 'password']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHabit(data) {
+      return data.keys().hasAll(['name', 'frequency', 'days_of_week', 'archived', 'action_date', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'frequency', 'days_of_week', 'reminder_enabled', 'reminder_time', 'archived', 'action_date', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.frequency is string && data.frequency in ['daily', 'custom']
+        && data.days_of_week is list && data.days_of_week.size() >= 1 && data.days_of_week.size() <= 7
+        && data.days_of_week[0] is int && data.days_of_week[0] >= 0 && data.days_of_week[0] <= 6
+        && (!('reminder_enabled' in data) || data.reminder_enabled is bool)
+        && isOptString(data, 'reminder_time', 8)
+        && data.archived is bool
+        && data.action_date is string && data.action_date.size() == 10 && data.action_date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHabitCompletion(data) {
+      return data.keys().hasAll(['habit_id', 'completed_date', 'createdAt'])
+        && data.keys().hasOnly(['habit_id', 'completed_date', 'createdAt'])
+        && isValidId(data.habit_id)
+        && data.completed_date is string && data.completed_date.size() == 10 && data.completed_date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoutine(data) {
+      return data.keys().hasAll(['name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'notes', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && isOptString(data, 'notes', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExercise(data) {
+      return data.keys().hasAll([
+          'routine_id', 'name', 'exercise_type', 'sets_count', 'target_reps',
+          'rest_between_sets_seconds', 'rest_between_exercises_seconds', 'position',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'routine_id', 'name', 'exercise_type', 'sets_count', 'target_reps',
+          'duration_seconds', 'rest_between_sets_seconds', 'rest_between_exercises_seconds',
+          'notes', 'position', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.routine_id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.exercise_type is string && data.exercise_type in ['reps', 'timed']
+        && data.sets_count is int && data.sets_count >= 1 && data.sets_count <= 50
+        && data.target_reps is list && data.target_reps.size() >= 1 && data.target_reps.size() <= 50
+        && data.target_reps[0] is int && data.target_reps[0] >= 1 && data.target_reps[0] <= 10000
+        && isOptInt(data, 'duration_seconds', 1, 86400)
+        && data.rest_between_sets_seconds is int && data.rest_between_sets_seconds >= 0 && data.rest_between_sets_seconds <= 3600
+        && data.rest_between_exercises_seconds is int && data.rest_between_exercises_seconds >= 0 && data.rest_between_exercises_seconds <= 3600
+        && isOptString(data, 'notes', 1000)
+        && data.position is int && data.position >= 0 && data.position <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSession(data) {
+      return data.keys().hasAll([
+          'routine_name', 'status', 'started_at', 'current_exercise_index',
+          'current_set_index', 'elapsed_seconds', 'total_sets_completed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'routine_id', 'routine_name', 'status', 'started_at', 'completed_at',
+          'current_exercise_index', 'current_set_index', 'elapsed_seconds',
+          'total_sets_completed', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isOptString(data, 'routine_id', 128)
+        && data.routine_name is string && data.routine_name.size() >= 1 && data.routine_name.size() <= 160
+        && data.status is string && data.status in ['active', 'completed', 'abandoned']
+        && data.started_at is string && data.started_at.size() <= 40
+        && isOptString(data, 'completed_at', 40)
+        && data.current_exercise_index is int && data.current_exercise_index >= 0 && data.current_exercise_index <= 500
+        && data.current_set_index is int && data.current_set_index >= 0 && data.current_set_index <= 100
+        && data.elapsed_seconds is int && data.elapsed_seconds >= 0 && data.elapsed_seconds <= 86400
+        && data.total_sets_completed is int && data.total_sets_completed >= 0 && data.total_sets_completed <= 500
+        && isOptString(data, 'notes', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSetLog(data) {
+      return data.keys().hasAll(['session_id', 'exercise_name', 'exercise_type', 'set_number', 'completed_at'])
+        && data.keys().hasOnly(['session_id', 'exercise_id', 'exercise_name', 'exercise_type', 'set_number', 'target_reps', 'actual_reps', 'duration_seconds', 'completed_at'])
+        && isValidId(data.session_id)
+        && isOptString(data, 'exercise_id', 128)
+        && data.exercise_name is string && data.exercise_name.size() >= 1 && data.exercise_name.size() <= 160
+        && data.exercise_type is string && data.exercise_type in ['reps', 'timed']
+        && data.set_number is int && data.set_number >= 1 && data.set_number <= 100
+        && isOptInt(data, 'target_reps', 0, 10000)
+        && isOptInt(data, 'actual_reps', 0, 10000)
+        && isOptInt(data, 'duration_seconds', 0, 86400)
+        && data.completed_at is string && data.completed_at.size() <= 40;
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS — GAMIFICATION EXPANSION
+    // =========================================================================
+    function isValidGamificationProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'xpTotal', 'coins', 'coinsEarnedTotal', 'coinsSpentTotal',
+          'equippedTheme', 'equippedAccent', 'equippedSound', 'equippedFrame',
+          'equippedAvatar', 'profileVisibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'username', 'normalizedUsername', 'displayName', 'photoURL',
+          'xpTotal', 'coins', 'coinsEarnedTotal', 'coinsSpentTotal',
+          'equippedTheme', 'equippedAccent', 'equippedSound', 'equippedFrame',
+          'equippedAvatar', 'profileBackgroundId', 'profileVisibility',
+          'showcasedAchievements', 'earnedBadges',
+          'activeXpBoostEndsAt', 'activeCoinsBoostEndsAt',
+          'longestHabitStreak', 'longestStudyStreak', 'longestWorkoutStreak', 'longestOverallStreak',
+          'notificationPrefs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == request.auth.uid
+        && isOptString(data, 'username', 24)
+        && isOptString(data, 'normalizedUsername', 24)
+        && isOptString(data, 'displayName', 120)
+        && isOptHttpsUrl(data, 'photoURL', 1000)
+        && data.xpTotal is int && data.xpTotal >= 0 && data.xpTotal <= 10000000
+        && data.coins is int && data.coins >= 0 && data.coins <= 10000000
+        && data.coinsEarnedTotal is int && data.coinsEarnedTotal >= 0 && data.coinsEarnedTotal <= 10000000
+        && data.coinsSpentTotal is int && data.coinsSpentTotal >= 0 && data.coinsSpentTotal <= 10000000
+        && data.equippedTheme is string && data.equippedTheme.size() <= 40
+        && data.equippedAccent is string && data.equippedAccent.size() <= 40
+        && data.equippedSound is string && data.equippedSound.size() <= 40
+        && data.equippedFrame is string && data.equippedFrame.size() <= 40
+        && data.equippedAvatar is string && data.equippedAvatar.size() <= 40
+        && isOptString(data, 'profileBackgroundId', 40)
+        && data.profileVisibility is string && data.profileVisibility in ['public', 'private']
+        && isBoundedStringList(data, 'showcasedAchievements', 12)
+        && isBoundedStringList(data, 'earnedBadges', 100)
+        && isOptInt(data, 'activeXpBoostEndsAt', 0, 9999999999999)
+        && isOptInt(data, 'activeCoinsBoostEndsAt', 0, 9999999999999)
+        && isOptInt(data, 'longestHabitStreak', 0, 10000)
+        && isOptInt(data, 'longestStudyStreak', 0, 10000)
+        && isOptInt(data, 'longestWorkoutStreak', 0, 10000)
+        && isOptInt(data, 'longestOverallStreak', 0, 10000)
+        && (!('notificationPrefs' in data) || data.notificationPrefs is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidXpTx(data) {
+      return data.keys().hasAll(['amount', 'baseAmount', 'multiplier', 'sourceType', 'sourceId', 'description', 'createdAt'])
+        && data.keys().hasOnly(['amount', 'baseAmount', 'multiplier', 'sourceType', 'sourceId', 'description', 'createdAt'])
+        && data.amount is int && data.amount >= -500 && data.amount <= 500
+        && data.baseAmount is int && data.baseAmount >= -500 && data.baseAmount <= 500
+        && data.multiplier is int && data.multiplier in [1, 2]
+        && data.sourceType is string && data.sourceType in [
+          'habit', 'habit_reversal', 'daily_bonus', 'workout',
+          'study_session', 'study_milestone', 'pomodoro', 'achievement',
+          'challenge_win', 'weekly_review'
+        ]
+        && data.sourceId is string && data.sourceId.size() >= 1 && data.sourceId.size() <= 128
+        && data.description is string && data.description.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCoinTx(data) {
+      return data.keys().hasAll(['amount', 'baseAmount', 'multiplier', 'sourceType', 'sourceId', 'description', 'createdAt'])
+        && data.keys().hasOnly(['amount', 'baseAmount', 'multiplier', 'sourceType', 'sourceId', 'description', 'createdAt'])
+        && data.amount is int && data.amount >= -5000 && data.amount <= 500
+        && data.baseAmount is int && data.baseAmount >= -5000 && data.baseAmount <= 500
+        && data.multiplier is int && data.multiplier in [1, 2]
+        && data.sourceType is string && data.sourceType in [
+          'habit', 'habit_reversal', 'daily_bonus', 'workout',
+          'study_milestone', 'pomodoro', 'achievement', 'challenge_win', 'store_purchase'
+        ]
+        && data.sourceId is string && data.sourceId.size() >= 1 && data.sourceId.size() <= 128
+        && data.description is string && data.description.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAchievementClaim(data) {
+      return data.keys().hasAll(['achievementId', 'periodKey', 'category', 'xpAwarded', 'coinsAwarded', 'claimedAt'])
+        && data.keys().hasOnly(['achievementId', 'periodKey', 'category', 'xpAwarded', 'coinsAwarded', 'claimedAt'])
+        && data.achievementId is string && data.achievementId.size() >= 1 && data.achievementId.size() <= 80
+        && data.periodKey is string && data.periodKey.size() >= 1 && data.periodKey.size() <= 40
+        && data.category is string && data.category in ['daily', 'weekly', 'monthly', 'permanent']
+        && data.xpAwarded is int && data.xpAwarded >= 0 && data.xpAwarded <= 500
+        && data.coinsAwarded is int && data.coinsAwarded >= 0 && data.coinsAwarded <= 500
+        && data.claimedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['itemId', 'category', 'consumable', 'quantity', 'acquiredAt'])
+        && data.keys().hasOnly(['itemId', 'category', 'consumable', 'quantity', 'acquiredAt'])
+        && data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 80
+        && data.category is string && data.category.size() <= 40
+        && data.consumable is bool
+        && data.quantity is int && data.quantity >= 0 && data.quantity <= 999
+        && data.acquiredAt is timestamp;
+    }
+
+    function isValidPurchaseRecord(data) {
+      return data.keys().hasAll(['itemId', 'category', 'pricePaid', 'createdAt'])
+        && data.keys().hasOnly(['itemId', 'category', 'pricePaid', 'createdAt'])
+        && data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 80
+        && data.category is string && data.category.size() <= 40
+        && data.pricePaid is int && data.pricePaid >= 0 && data.pricePaid <= 5000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudySessionRecord(data) {
+      return data.keys().hasAll([
+          'uid', 'mode', 'subject', 'sessionName', 'durationSeconds',
+          'pomodorosCompleted', 'startedAt', 'completedAt', 'dateStr', 'xpAwarded', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'mode', 'subject', 'sessionName', 'durationSeconds',
+          'pomodorosCompleted', 'roomId', 'startedAt', 'completedAt', 'dateStr', 'xpAwarded', 'createdAt'
+        ])
+        && isValidId(data.uid) && data.uid == request.auth.uid
+        && data.mode is string && data.mode in ['stopwatch', 'pomodoro']
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120
+        && data.sessionName is string && data.sessionName.size() >= 1 && data.sessionName.size() <= 160
+        && data.durationSeconds is int && data.durationSeconds >= 1 && data.durationSeconds <= 86400
+        && data.pomodorosCompleted is int && data.pomodorosCompleted >= 0 && data.pomodorosCompleted <= 50
+        && isOptString(data, 'roomId', 128)
+        && data.startedAt is string && data.startedAt.size() <= 40
+        && data.completedAt is string && data.completedAt.size() <= 40
+        && data.dateStr is string && data.dateStr.size() == 10 && data.dateStr.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.xpAwarded is int && data.xpAwarded >= 0 && data.xpAwarded <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUsernameReservation(data) {
+      return data.keys().hasAll(['uid', 'username', 'normalizedUsername', 'displayName', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'normalizedUsername', 'displayName', 'createdAt'])
+        && isValidId(data.uid) && data.uid == request.auth.uid
+        && isValidDisplayUsername(data.username)
+        && isValidUsername(data.normalizedUsername)
+        && data.username.lower() == data.normalizedUsername
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'avatarId', 'frameId', 'level', 'rank', 'visibility', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'username', 'normalizedUsername', 'displayName', 'photoURL',
+          'avatarId', 'frameId', 'profileBackgroundId',
+          'level', 'xpTotal', 'rank', 'visibility',
+          'showcasedAchievements', 'earnedBadges',
+          'longestOverallStreak', 'completedChallengesCount',
+          'lastSeenAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == request.auth.uid
+        && isValidDisplayUsername(data.username)
+        && (!('normalizedUsername' in data) || (isValidUsername(data.normalizedUsername) && data.username.lower() == data.normalizedUsername))
+        && data.displayName is string && data.displayName.size() <= 120
+        && isOptHttpsUrl(data, 'photoURL', 1000)
+        && data.avatarId is string && data.avatarId.size() <= 40
+        && data.frameId is string && data.frameId.size() <= 40
+        && isOptString(data, 'profileBackgroundId', 40)
+        && data.level is int && data.level >= 1 && data.level <= 100
+        && isOptInt(data, 'xpTotal', 0, 10000000)
+        && data.rank is string && data.rank in ['beginner', 'apprentice', 'disciplined', 'elite', 'master', 'legend']
+        && data.visibility is string && data.visibility in ['public', 'private']
+        && isBoundedStringList(data, 'showcasedAchievements', 12)
+        && isBoundedStringList(data, 'earnedBadges', 100)
+        && isOptInt(data, 'longestOverallStreak', 0, 10000)
+        && isOptInt(data, 'completedChallengesCount', 0, 10000)
+        && isOptInt(data, 'lastSeenAt', 0, 9999999999999)
+        && data.updatedAt is timestamp;
+    }
+
+    function isFriends(uidA, uidB) {
+      return exists(/databases/$(database)/documents/friendships/$(uidA + '_' + uidB))
+        || exists(/databases/$(database)/documents/friendships/$(uidB + '_' + uidA));
+    }
+
+    function isValidFriendRequest(data) {
+      return data.keys().hasAll([
+          'fromUid', 'fromUsername', 'fromDisplayName', 'fromAvatarId', 'fromFrameId',
+          'fromLevel', 'fromRank', 'toUid', 'toUsername', 'toDisplayName',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid', 'fromUsername', 'fromDisplayName', 'fromPhotoURL', 'fromAvatarId', 'fromFrameId',
+          'fromLevel', 'fromRank', 'toUid', 'toUsername', 'toDisplayName',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.fromUid) && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && data.fromUsername is string && data.fromUsername.size() <= 24
+        && data.fromDisplayName is string && data.fromDisplayName.size() <= 120
+        && isOptHttpsUrl(data, 'fromPhotoURL', 1000)
+        && data.fromAvatarId is string && data.fromAvatarId.size() <= 40
+        && data.fromFrameId is string && data.fromFrameId.size() <= 40
+        && data.fromLevel is int && data.fromLevel >= 1 && data.fromLevel <= 100
+        && data.fromRank is string && data.fromRank in ['beginner', 'apprentice', 'disciplined', 'elite', 'master', 'legend']
+        && data.toUsername is string && data.toUsername.size() <= 24
+        && data.toDisplayName is string && data.toDisplayName.size() <= 120
+        && data.status is string && data.status in ['pending', 'accepted', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(data) {
+      return data.keys().hasAll(['memberUids', 'createdAt'])
+        && data.keys().hasOnly(['memberUids', 'createdAt'])
+        && data.memberUids is list && data.memberUids.size() == 2
+        && isValidId(data.memberUids[0]) && isValidId(data.memberUids[1])
+        && data.memberUids[0] != data.memberUids[1]
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudyRoom(data) {
+      return data.keys().hasAll([
+          'name', 'subject', 'hostUid', 'hostUsername', 'status', 'timerMode',
+          'timerRunning', 'timerAccumulatedSeconds', 'targetMinutes',
+          'participantUids', 'invitedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'subject', 'hostUid', 'hostUsername', 'status', 'timerMode',
+          'timerRunning', 'timerStartedAtMs', 'timerAccumulatedSeconds', 'targetMinutes',
+          'participantUids', 'invitedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120
+        && isValidId(data.hostUid)
+        && data.hostUsername is string && data.hostUsername.size() <= 24
+        && data.status is string && data.status in ['active', 'ended']
+        && data.timerMode is string && data.timerMode in ['stopwatch', 'pomodoro']
+        && data.timerRunning is bool
+        && isOptInt(data, 'timerStartedAtMs', 0, 9999999999999)
+        && data.timerAccumulatedSeconds is int && data.timerAccumulatedSeconds >= 0 && data.timerAccumulatedSeconds <= 86400
+        && data.targetMinutes is int && data.targetMinutes >= 1 && data.targetMinutes <= 480
+        && data.participantUids is list && data.participantUids.size() <= 30
+        && data.invitedUids is list && data.invitedUids.size() <= 30
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyRoomParticipant(data) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'avatarId', 'frameId', 'status', 'sessionSeconds', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'displayName', 'avatarId', 'frameId', 'status', 'sessionSeconds', 'joinedAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.username is string && data.username.size() <= 24
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.avatarId is string && data.avatarId.size() <= 40
+        && data.frameId is string && data.frameId.size() <= 40
+        && data.status is string && data.status in ['studying', 'break', 'idle', 'invited']
+        && data.sessionSeconds is int && data.sessionSeconds >= 0 && data.sessionSeconds <= 86400
+        && data.joinedAt is string && data.joinedAt.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyInvitation(data) {
+      return data.keys().hasAll(['roomId', 'roomName', 'subject', 'fromUid', 'fromUsername', 'toUid', 'toUsername', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'roomName', 'subject', 'fromUid', 'fromUsername', 'toUid', 'toUsername', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.roomId)
+        && data.roomName is string && data.roomName.size() <= 120
+        && data.subject is string && data.subject.size() <= 120
+        && isValidId(data.fromUid)
+        && data.fromUsername is string && data.fromUsername.size() <= 24
+        && isValidId(data.toUid)
+        && data.toUsername is string && data.toUsername.size() <= 24
+        && data.status is string && data.status in ['pending', 'accepted', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChallenge(data) {
+      return data.keys().hasAll([
+          'name', 'creatorUid', 'creatorUsername', 'durationDays',
+          'startDate', 'endDate', 'habits', 'status',
+          'participantUids', 'invitedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'creatorUid', 'creatorUsername', 'durationDays',
+          'startDate', 'endDate', 'habits', 'habitsLocked', 'round', 'status',
+          'participantUids', 'invitedUids', 'winnerUid', 'winnerUsername',
+          'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidId(data.creatorUid)
+        && data.creatorUsername is string && data.creatorUsername.size() <= 24
+        && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
+        && data.startDate is string && data.startDate.size() == 10
+        && data.endDate is string && data.endDate.size() == 10
+        && data.habits is list && data.habits.size() <= 20
+        && (!('habitsLocked' in data) || data.habitsLocked is bool)
+        && isOptInt(data, 'round', 1, 1000)
+        && data.status is string && data.status in ['pending', 'active', 'completed']
+        && data.participantUids is list && data.participantUids.size() <= 30
+        && data.invitedUids is list && data.invitedUids.size() <= 30
+        && isOptString(data, 'winnerUid', 128)
+        && isOptString(data, 'winnerUsername', 24)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChallengeParticipant(data) {
+      return data.keys().hasAll([
+          'uid', 'username', 'displayName', 'avatarId', 'frameId', 'role',
+          'totalCompleted', 'totalPossible', 'completionRate',
+          'todayCompleted', 'todayPossible', 'todayRate', 'points', 'rewardClaimed',
+          'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'username', 'displayName', 'avatarId', 'frameId', 'role',
+          'totalCompleted', 'totalPossible', 'completionRate',
+          'todayCompleted', 'todayPossible', 'todayRate', 'points', 'rewardClaimed',
+          'joinedAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.username is string && data.username.size() <= 24
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.avatarId is string && data.avatarId.size() <= 40
+        && data.frameId is string && data.frameId.size() <= 40
+        && data.role is string && data.role in ['creator', 'member']
+        && data.totalCompleted is int && data.totalCompleted >= 0 && data.totalCompleted <= 10000
+        && data.totalPossible is int && data.totalPossible >= 0 && data.totalPossible <= 10000
+        && data.completionRate is int && data.completionRate >= 0 && data.completionRate <= 100
+        && data.todayCompleted is int && data.todayCompleted >= 0 && data.todayCompleted <= 50
+        && data.todayPossible is int && data.todayPossible >= 0 && data.todayPossible <= 50
+        && data.todayRate is int && data.todayRate >= 0 && data.todayRate <= 100
+        && data.points is int && data.points >= 0 && data.points <= 100000
+        && data.rewardClaimed is bool
+        && data.joinedAt is string && data.joinedAt.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChallengeProgress(data) {
+      return data.keys().hasAll(['uid', 'dateStr', 'habitId', 'completedAt'])
+        && data.keys().hasOnly(['uid', 'dateStr', 'habitId', 'completedAt'])
+        && isValidId(data.uid) && data.uid == request.auth.uid
+        && data.dateStr is string && data.dateStr.size() == 10 && data.dateStr.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidId(data.habitId)
+        && data.completedAt is timestamp;
+    }
+
+    function isValidChallengeInvitation(data) {
+      return data.keys().hasAll([
+          'challengeId', 'challengeName', 'durationDays',
+          'fromUid', 'fromUsername', 'toUid', 'toUsername',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'challengeId', 'challengeName', 'durationDays',
+          'fromUid', 'fromUsername', 'toUid', 'toUsername',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.challengeId)
+        && data.challengeName is string && data.challengeName.size() <= 120
+        && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
+        && isValidId(data.fromUid)
+        && data.fromUsername is string && data.fromUsername.size() <= 24
+        && isValidId(data.toUid)
+        && data.toUsername is string && data.toUsername.size() <= 24
+        && data.status is string && data.status in ['pending', 'accepted', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // USER PROFILE & SUBCOLLECTIONS (PII strictly owner-only)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'provider', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Server clock sentinel
+      match /meta/{metaId} {
+        allow get: if isOwner(userId) && metaId == 'clock';
+        allow list: if false;
+        allow create, update: if isOwner(userId)
+          && metaId == 'clock'
+          && incoming().keys().hasAll(['now'])
+          && incoming().keys().hasOnly(['now'])
+          && incoming().now == request.time;
+        allow delete: if false;
+      }
+
+      // Habits (strictly current Africa/Casablanca day)
+      match /habits/{habitId} {
+        allow get: if isOwner(userId) && isValidId(habitId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(habitId)
+          && isValidHabit(incoming())
+          && isTodayInCasablanca(incoming().action_date)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(habitId)
+          && isValidHabit(incoming())
+          && isTodayInCasablanca(incoming().action_date)
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'frequency', 'days_of_week', 'archived', 'action_date', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Habit completions
+      match /habit_completions/{completionId} {
+        allow get: if isOwner(userId) && isValidId(completionId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(completionId)
+          && isValidHabitCompletion(incoming())
+          && isTodayInCasablanca(incoming().completed_date)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId)/habits/$(incoming().habit_id));
+        allow update: if false;
+        allow delete: if isOwner(userId)
+          && isValidId(completionId)
+          && isTodayInCasablanca(existing().completed_date);
+      }
+
+      // Workout routines
+      match /workout_routines/{routineId} {
+        allow get: if isOwner(userId) && isValidId(routineId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(routineId)
+          && isValidRoutine(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(routineId)
+          && isValidRoutine(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(routineId);
+      }
+
+      // Workout exercises
+      match /workout_exercises/{exerciseId} {
+        allow get: if isOwner(userId) && isValidId(exerciseId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(exerciseId)
+          && isValidExercise(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId)/workout_routines/$(incoming().routine_id));
+        allow update: if isOwner(userId)
+          && isValidId(exerciseId)
+          && isValidExercise(incoming())
+          && incoming().routine_id == existing().routine_id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'exercise_type', 'sets_count', 'target_reps', 'duration_seconds',
+            'rest_between_sets_seconds', 'rest_between_exercises_seconds', 'notes', 'position', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(exerciseId);
+      }
+
+      // Workout sessions
+      match /workout_sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidSession(incoming())
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidSession(incoming())
+          && existing().status == 'active'
+          && incoming().routine_name == existing().routine_name
+          && incoming().started_at == existing().started_at
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([
+              'current_exercise_index', 'current_set_index', 'elapsed_seconds', 'total_sets_completed', 'notes', 'updatedAt'
+            ])) ||
+            (incoming().status in ['completed', 'abandoned'] && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'completed_at', 'elapsed_seconds', 'total_sets_completed', 'notes', 'updatedAt'
+            ]))
+          );
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+
+      // Workout set logs
+      match /workout_set_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(logId)
+          && isValidSetLog(incoming())
+          && exists(/databases/$(database)/documents/users/$(userId)/workout_sessions/$(incoming().session_id));
+        allow update: if isOwner(userId)
+          && isValidId(logId)
+          && isValidSetLog(incoming())
+          && incoming().session_id == existing().session_id
+          && incoming().exercise_name == existing().exercise_name
+          && incoming().set_number == existing().set_number
+          && incoming().diff(existing()).affectedKeys().hasOnly(['actual_reps', 'duration_seconds', 'completed_at']);
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      // Gamification profile doc (xpTotal/coins protected by strict bounds & non-negative invariant)
+      match /gamification/{docId} {
+        allow get: if isOwner(userId) && docId == 'profile';
+        allow list: if false;
+
+        allow create: if isOwner(userId)
+          && docId == 'profile'
+          && isValidGamificationProfile(incoming())
+          && incoming().xpTotal == 0
+          && incoming().coins == 0
+          && incoming().coinsEarnedTotal == 0
+          && incoming().coinsSpentTotal == 0
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && docId == 'profile'
+          && isValidGamificationProfile(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Profile & preferences edit (strictly blocks modifying XP/coins/badges/streaks)
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'username', 'normalizedUsername', 'displayName', 'photoURL',
+                'equippedTheme', 'equippedAccent', 'equippedSound',
+                'equippedFrame', 'equippedAvatar', 'profileBackgroundId',
+                'profileVisibility', 'showcasedAchievements', 'updatedAt'
+              ])
+              && (
+                !incoming().diff(existing()).affectedKeys().hasAny(['username', 'normalizedUsername']) ||
+                (
+                  incoming().username is string
+                  && isValidDisplayUsername(incoming().username)
+                  && incoming().normalizedUsername is string
+                  && isValidUsername(incoming().normalizedUsername)
+                  && incoming().username.lower() == incoming().normalizedUsername
+                  && getAfter(/databases/$(database)/documents/usernames/$(incoming().normalizedUsername)).data.uid == request.auth.uid
+                )
+              )
+            ) ||
+            // Action 2: Progression & store economy updates (strictly bounded, cannot touch identity fields)
+            (
+              incoming().coins >= 0
+              && incoming().xpTotal >= 0
+              && (incoming().xpTotal - existing().xpTotal) <= 500
+              && (incoming().xpTotal - existing().xpTotal) >= -500
+              && (incoming().coins - existing().coins) <= 500
+              && (incoming().coins - existing().coins) >= -5000
+              && incoming().coinsEarnedTotal >= existing().coinsEarnedTotal
+              && incoming().coinsSpentTotal >= existing().coinsSpentTotal
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'xpTotal', 'coins', 'coinsEarnedTotal', 'coinsSpentTotal',
+                'earnedBadges', 'activeXpBoostEndsAt', 'activeCoinsBoostEndsAt',
+                'longestHabitStreak', 'longestStudyStreak',
+                'longestWorkoutStreak', 'longestOverallStreak', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // Immutable XP ledger (create-only; no manual edit or delete)
+      match /xp_transactions/{txId} {
+        allow get: if isOwner(userId) && isValidId(txId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(txId)
+          && isValidXpTx(incoming())
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Immutable Coins ledger (create-only; no manual edit or delete)
+      match /coin_transactions/{txId} {
+        allow get: if isOwner(userId) && isValidId(txId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(txId)
+          && isValidCoinTx(incoming())
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Achievement claims (create-only idempotent doc IDs)
+      match /achievement_claims/{claimId} {
+        allow get: if isOwner(userId) && isValidId(claimId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(claimId)
+          && isValidAchievementClaim(incoming())
+          && incoming().claimedAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Inventory (permanent items immutable; consumables adjust quantity safely)
+      match /inventory/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(itemId)
+          && isValidInventoryItem(incoming())
+          && incoming().quantity >= 1
+          && incoming().acquiredAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(itemId)
+          && isValidInventoryItem(incoming())
+          && existing().consumable == true
+          && incoming().itemId == existing().itemId
+          && incoming().category == existing().category
+          && incoming().consumable == true
+          && incoming().quantity >= 0
+          && (incoming().quantity - existing().quantity) >= -1
+          && (incoming().quantity - existing().quantity) <= 1
+          && incoming().diff(existing()).affectedKeys().hasOnly(['quantity']);
+        allow delete: if false;
+      }
+
+      // Store purchase receipts (immutable)
+      match /purchases/{purchaseId} {
+        allow get: if isOwner(userId) && isValidId(purchaseId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(purchaseId)
+          && isValidPurchaseRecord(incoming())
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Personal study sessions
+      match /study_sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidStudySessionRecord(incoming())
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+    }
+
+    // =========================================================================
+    // USERNAME REGISTRY (case-insensitive unique handles, zero PII)
+    // =========================================================================
+    match /usernames/{normalizedUsername} {
+      allow get: if isSignedIn() && isValidUsername(normalizedUsername);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidUsername(normalizedUsername)
+        && isValidUsernameReservation(incoming())
+        && incoming().normalizedUsername == normalizedUsername
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isValidUsername(normalizedUsername)
+        && existing().uid == request.auth.uid
+        && isValidUsernameReservation(incoming())
+        && incoming().uid == existing().uid
+        && incoming().normalizedUsername == normalizedUsername
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'normalizedUsername', 'displayName']);
+      allow delete: if isSignedIn() && isValidUsername(normalizedUsername) && existing().uid == request.auth.uid;
+    }
+
+    // =========================================================================
+    // PUBLIC PROFILES (non-PII projection for friend search, challenges, rooms)
+    // =========================================================================
+    match /public_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || resource.data.visibility == 'public' || isFriends(request.auth.uid, userId));
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidPublicProfile(incoming())
+        && incoming().updatedAt == request.time
+        && (!('normalizedUsername' in incoming()) || getAfter(/databases/$(database)/documents/usernames/$(incoming().normalizedUsername)).data.uid == request.auth.uid)
+        && (!('xpTotal' in incoming()) || incoming().xpTotal == getAfter(/databases/$(database)/documents/users/$(userId)/gamification/profile).data.xpTotal);
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidPublicProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (!('normalizedUsername' in incoming()) || getAfter(/databases/$(database)/documents/usernames/$(incoming().normalizedUsername)).data.uid == request.auth.uid)
+        && (!('xpTotal' in incoming()) || incoming().xpTotal == getAfter(/databases/$(database)/documents/users/$(userId)/gamification/profile).data.xpTotal);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // PRIVATE STUDY ROOMS (strictly accessible to host + participants + invited)
+    // =========================================================================
+    match /study_rooms/{roomId} {
+      allow get: if isSignedIn()
+        && isValidId(roomId)
+        && (
+          resource.data.hostUid == request.auth.uid ||
+          request.auth.uid in resource.data.participantUids ||
+          request.auth.uid in resource.data.invitedUids
+        );
+      allow list: if isSignedIn()
+        && (
+          request.auth.uid in resource.data.participantUids ||
+          request.auth.uid in resource.data.invitedUids
+        );
+
+      allow create: if isSignedIn()
+        && isValidId(roomId)
+        && isValidStudyRoom(incoming())
+        && incoming().hostUid == request.auth.uid
+        && request.auth.uid in incoming().participantUids
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(roomId)
+        && isValidStudyRoom(incoming())
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Host controls room timer/invites/end
+          (existing().hostUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'subject', 'status', 'timerMode', 'timerRunning',
+              'timerStartedAtMs', 'timerAccumulatedSeconds', 'targetMinutes',
+              'participantUids', 'invitedUids', 'updatedAt'
+            ])) ||
+          // Invited user accepts invite & joins participant list
+          (request.auth.uid in existing().invitedUids
+            && request.auth.uid in incoming().participantUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'invitedUids', 'updatedAt'])) ||
+          // Participant leaves room
+          (request.auth.uid in existing().participantUids
+            && !(request.auth.uid in incoming().participantUids)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'updatedAt']))
+        );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && existing().hostUid == request.auth.uid;
+
+      match /participants/{participantUid} {
+        allow get: if isSignedIn()
+          && isValidId(participantUid)
+          && (
+            request.auth.uid == participantUid ||
+            request.auth.uid in get(/databases/$(database)/documents/study_rooms/$(roomId)).data.participantUids ||
+            request.auth.uid in get(/databases/$(database)/documents/study_rooms/$(roomId)).data.invitedUids
+          );
+        allow list: if isSignedIn()
+          && (
+            request.auth.uid in get(/databases/$(database)/documents/study_rooms/$(roomId)).data.participantUids ||
+            request.auth.uid in get(/databases/$(database)/documents/study_rooms/$(roomId)).data.invitedUids
+          );
+        // Each participant strictly controls ONLY their own status/timer record
+        allow create, update: if isSignedIn()
+          && isValidId(participantUid)
+          && participantUid == request.auth.uid
+          && isValidStudyRoomParticipant(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow delete: if isSignedIn() && isValidId(participantUid) && participantUid == request.auth.uid;
+      }
+    }
+
+    match /study_invitations/{invId} {
+      allow get: if isSignedIn()
+        && isValidId(invId)
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(invId)
+        && isValidStudyInvitation(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(invId)
+        && isValidStudyInvitation(incoming())
+        && existing().toUid == request.auth.uid
+        && existing().status == 'pending'
+        && incoming().status in ['accepted', 'rejected']
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().roomId == existing().roomId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(invId) && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // =========================================================================
+    // FRIENDS HABIT CHALLENGES
+    // =========================================================================
+    match /challenges/{challengeId} {
+      allow get: if isSignedIn()
+        && isValidId(challengeId)
+        && (
+          resource.data.creatorUid == request.auth.uid ||
+          request.auth.uid in resource.data.participantUids ||
+          request.auth.uid in resource.data.invitedUids
+        );
+      allow list: if isSignedIn()
+        && (
+          request.auth.uid in resource.data.participantUids ||
+          request.auth.uid in resource.data.invitedUids
+        );
+
+      allow create: if isSignedIn()
+        && isValidId(challengeId)
+        && isValidChallenge(incoming())
+        && incoming().creatorUid == request.auth.uid
+        && request.auth.uid in incoming().participantUids
+        && incoming().status == 'pending'
+        && (!('habitsLocked' in incoming()) || incoming().habitsLocked == false)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(challengeId)
+        && isValidChallenge(incoming())
+        && existing().status != 'completed'
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Leader configuring competition BEFORE start (can edit habits, duration, invites, or start)
+          (existing().creatorUid == request.auth.uid
+            && existing().status == 'pending'
+            && (incoming().status == 'pending' || (incoming().status == 'active' && incoming().habits.size() >= 1 && incoming().habitsLocked == true))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'durationDays', 'startDate', 'endDate', 'habits', 'habitsLocked',
+              'round', 'status', 'participantUids', 'invitedUids', 'winnerUid', 'winnerUsername', 'updatedAt'
+            ])) ||
+          // Leader managing ACTIVE competition (habits & duration strictly LOCKED; can end or restart)
+          (existing().creatorUid == request.auth.uid
+            && existing().status == 'active'
+            && incoming().habits == existing().habits
+            && incoming().durationDays == existing().durationDays
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'habitsLocked', 'round', 'startDate', 'endDate',
+              'participantUids', 'winnerUid', 'winnerUsername', 'updatedAt'
+            ])) ||
+          // Invited friend accepts invite and joins participant list (does not force-start competition)
+          (request.auth.uid in existing().invitedUids
+            && request.auth.uid in incoming().participantUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'invitedUids', 'updatedAt'])) ||
+          // Non-leader participant leaves competition
+          (request.auth.uid in existing().participantUids
+            && request.auth.uid != existing().creatorUid
+            && !(request.auth.uid in incoming().participantUids)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'updatedAt']))
+        );
+
+      allow delete: if isSignedIn() && isValidId(challengeId) && existing().creatorUid == request.auth.uid && existing().status == 'pending';
+
+      match /participants/{participantUid} {
+        allow get: if isSignedIn()
+          && isValidId(participantUid)
+          && (
+            request.auth.uid == participantUid ||
+            request.auth.uid in get(/databases/$(database)/documents/challenges/$(challengeId)).data.participantUids ||
+            request.auth.uid in get(/databases/$(database)/documents/challenges/$(challengeId)).data.invitedUids
+          );
+        allow list: if isSignedIn()
+          && (
+            request.auth.uid in get(/databases/$(database)/documents/challenges/$(challengeId)).data.participantUids ||
+            request.auth.uid in get(/databases/$(database)/documents/challenges/$(challengeId)).data.invitedUids
+          );
+        // Each participant updates ONLY their own progress/score record
+        allow create, update: if isSignedIn()
+          && isValidId(participantUid)
+          && participantUid == request.auth.uid
+          && isValidChallengeParticipant(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        // Creator can remove participant only while challenge is pending
+        allow delete: if isSignedIn()
+          && isValidId(participantUid)
+          && (
+            participantUid == request.auth.uid ||
+            (get(/databases/$(database)/documents/challenges/$(challengeId)).data.creatorUid == request.auth.uid
+              && get(/databases/$(database)/documents/challenges/$(challengeId)).data.status == 'pending')
+          );
+      }
+
+      match /progress/{entryId} {
+        allow get: if isSignedIn()
+          && isValidId(entryId)
+          && (
+            request.auth.uid in get(/databases/$(database)/documents/challenges/$(challengeId)).data.participantUids
+          );
+        allow list: if isSignedIn()
+          && (
+            request.auth.uid in get(/databases/$(database)/documents/challenges/$(challengeId)).data.participantUids
+          );
+        allow create: if isSignedIn()
+          && isValidId(entryId)
+          && isValidChallengeProgress(incoming())
+          && isTodayInCasablanca(incoming().dateStr)
+          && incoming().completedAt == request.time
+          && get(/databases/$(database)/documents/challenges/$(challengeId)).data.status == 'active'
+          && request.auth.uid in get(/databases/$(database)/documents/challenges/$(challengeId)).data.participantUids;
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isValidId(entryId)
+          && existing().uid == request.auth.uid
+          && isTodayInCasablanca(existing().dateStr);
+      }
+    }
+
+    match /challenge_invitations/{invId} {
+      allow get: if isSignedIn()
+        && isValidId(invId)
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(invId)
+        && isValidChallengeInvitation(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && isFriends(request.auth.uid, incoming().toUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(invId)
+        && isValidChallengeInvitation(incoming())
+        && existing().toUid == request.auth.uid
+        && existing().status == 'pending'
+        && incoming().status in ['accepted', 'rejected']
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().challengeId == existing().challengeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(invId) && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // =========================================================================
+    // FRIENDS SYSTEM (requests + symmetric friendships)
+    // =========================================================================
+    match /friend_requests/{reqId} {
+      allow get: if isSignedIn()
+        && isValidId(reqId)
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(reqId)
+        && isValidFriendRequest(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && !isFriends(request.auth.uid, incoming().toUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(reqId)
+        && isValidFriendRequest(incoming())
+        && existing().toUid == request.auth.uid
+        && existing().status == 'pending'
+        && incoming().status in ['accepted', 'rejected']
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSignedIn()
+        && isValidId(reqId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    match /friendships/{friendshipId} {
+      allow get: if isSignedIn()
+        && isValidId(friendshipId)
+        && request.auth.uid in resource.data.memberUids;
+      allow list: if isSignedIn()
+        && request.auth.uid in resource.data.memberUids;
+      allow create: if isSignedIn()
+        && isValidId(friendshipId)
+        && isValidFriendship(incoming())
+        && request.auth.uid in incoming().memberUids
+        && incoming().createdAt == request.time
+        && (
+          (incoming().memberUids[0] == request.auth.uid
+            && getAfter(/databases/$(database)/documents/friend_requests/$(incoming().memberUids[1] + '_' + request.auth.uid)).data.status == 'accepted') ||
+          (incoming().memberUids[1] == request.auth.uid
+            && getAfter(/databases/$(database)/documents/friend_requests/$(incoming().memberUids[0] + '_' + request.auth.uid)).data.status == 'accepted')
+        );
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(friendshipId)
+        && request.auth.uid in existing().memberUids;
+    }
+  }
+}
